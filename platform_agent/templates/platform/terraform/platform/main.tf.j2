@@ -1,0 +1,23 @@
+data "azurerm_client_config" "current" {}
+
+locals {
+  base    = "${var.prefix}-${var.environment}"
+  compact = replace(local.base, "-", "")
+  tags = {
+    environment = var.environment
+    managed-by  = "terraform"
+    stack       = "platform"
+  }
+}
+
+resource "random_string" "suffix" {
+  length  = 5
+  upper   = false
+  special = false
+}
+
+resource "azurerm_resource_group" "platform" {
+  name     = "rg-${local.base}-platform"
+  location = var.location
+  tags     = local.tags
+}

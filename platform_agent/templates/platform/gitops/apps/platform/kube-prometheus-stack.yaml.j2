@@ -1,0 +1,66 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+  # Prometheus (+ Operator, Alertmanager, node-exporter, kube-state-metrics) and Grafana.
+  # Grafana gets Loki and Jaeger as extra data sources, with log -> trace links.
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: [[ v.kube_prometheus_stack ]]
+    helm:
+      valuesObject:
+        prometheus:
+          prometheusSpec:
+            serviceMonitorSelectorNilUsesHelmValues: false   # scrape ServiceMonitors from every namespace
+            podMonitorSelectorNilUsesHelmValues: false
+            enableFeatures: ["exemplar-storage"]
+            retention: 15d
+            storageSpec:
+              volumeClaimTemplate:
+                spec:
+                  storageClassName: managed-csi-premium
+                  accessModes: ["ReadWriteOnce"]
+                  resources:
+                    requests:
+                      storage: 50Gi
+        grafana:
+          # Entra ID single sign-on: register an app in Entra, then enable auth.azuread here with
+          # client_id from a Key Vault-backed secret (see README "Grafana and Argo CD SSO").
+          additionalDataSources:
+            - name: Loki
+              uid: loki
+              type: loki
+              url: http://loki.observability.svc:3100
+              jsonData:
+                derivedFields:
+                  - name: TraceID
+                    matcherType: label
+                    matcherRegex: trace_id
+                    datasourceUid: jaeger
+                    url: "$${__value.raw}"
+            - name: Jaeger
+              uid: jaeger
+              type: jaeger
+              url: http://jaeger.observability.svc:16686
+              jsonData:
+                tracesToLogsV2:
+                  datasourceUid: loki
+                  filterByTraceID: true

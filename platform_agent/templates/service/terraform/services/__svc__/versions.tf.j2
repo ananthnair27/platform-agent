@@ -1,0 +1,21 @@
+terraform {
+  required_version = ">= 1.9"
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "[[ v.azurerm ]]"
+    }
+  }
+
+  backend "azurerm" {
+    key              = "[[ p.environment ]]/services/[[ s.name ]].tfstate"
+    use_oidc         = true
+    use_azuread_auth = true
+  }
+}
+
+provider "azurerm" {
+  features {}
+  use_oidc            = true
+  storage_use_azuread = true
+}

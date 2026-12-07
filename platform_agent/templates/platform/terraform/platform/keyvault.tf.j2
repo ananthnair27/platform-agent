@@ -1,0 +1,24 @@
+resource "azurerm_key_vault" "platform" {
+  name                       = "kv-${local.compact}-${random_string.suffix.result}"
+  resource_group_name        = azurerm_resource_group.platform.name
+  location                   = var.location
+  tenant_id                  = data.azurerm_client_config.current.tenant_id
+  sku_name                   = "standard"
+  rbac_authorization_enabled = true # access via Azure RBAC roles, not vault access policies
+  purge_protection_enabled   = true
+  soft_delete_retention_days = 30
+  tags                       = local.tags
+
+  network_acls {
+    bypass         = "AzureServices"
+    default_action = "Allow" # lab default; production: "Deny" plus a private endpoint in the VNet
+  }
+}
+
+# The pipeline identity may create and rotate secret *metadata*; humans set values (az keyvault secret set).
+resource "azurerm_role_assignment" "kv_admin_groups" {
+  for_each             = toset(var.aks_admin_group_object_ids)
+  scope                = azurerm_key_vault.platform.id
+  role_definition_name = "Key Vault Secrets Officer"
+  principal_id         = each.value
+}

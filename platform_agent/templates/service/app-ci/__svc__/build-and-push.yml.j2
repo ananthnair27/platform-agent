@@ -1,0 +1,77 @@
+# Copy into [[ s.app_repo or 'the app repo' ]] as .github/workflows/build-and-push.yml.
+# Build -> scan -> push to ACR (OIDC, no registry password) -> open a PR in [[ p.infra_repo ]] that bumps the tag.
+# Argo CD deploys once that PR is merged. Needs these repo *variables* (identifiers, not secrets):
+#   AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_CLIENT_ID_ACR_PUSH (terraform output ci_client_id),
+#   ACR_NAME, INFRA_APP_ID (a GitHub App installed on [[ p.infra_repo ]] with contents+pull-requests write)
+# and one *secret*: INFRA_APP_PRIVATE_KEY (that GitHub App's private key).
+name: build-and-push
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # lets the job request a GitHub OIDC token for Azure
+
+env:
+  IMAGE: [[ s.image ]]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "tag=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Build image
+        run: docker build -t "$IMAGE:${{ steps.meta.outputs.tag }}" .
+      - name: Scan image (fail on HIGH/CRITICAL with a fix available)
+        # Pin third-party actions to a full commit SHA in production: trivy-action tags were hijacked
+        # in 2026 (GHSA-69fq-xp46-6x23). Dependabot keeps SHA pins current.
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_ACR_PUSH }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Push to ACR
+        run: |
+          az acr login --name "${{ vars.ACR_NAME }}"
+          REF="${{ vars.ACR_NAME }}.azurecr.io/$IMAGE:${{ steps.meta.outputs.tag }}"
+          docker tag "$IMAGE:${{ steps.meta.outputs.tag }}" "$REF"
+          docker push "$REF"
+
+  bump-gitops:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.INFRA_APP_ID }}
+          private-key: ${{ secrets.INFRA_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: [[ p.infra_repo ]]
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/[[ p.infra_repo ]]
+          token: ${{ steps.token.outputs.token }}
+      - name: Bump image tag
+        run: yq -i '.image.tag = "${{ needs.build.outputs.tag }}"' charts/[[ s.name ]]/values.yaml
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ steps.token.outputs.token }}
+          branch: release/[[ s.name ]]-${{ needs.build.outputs.tag }}
+          title: "release([[ s.name ]]): ${{ needs.build.outputs.tag }}"
+          commit-message: "release([[ s.name ]]): ${{ needs.build.outputs.tag }}"
+          body: "Image built, scanned and pushed by ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Merging deploys it via Argo CD."

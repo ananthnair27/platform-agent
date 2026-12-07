@@ -1,0 +1,31 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: jaeger
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+  # Jaeger v2 (all-in-one, in-memory storage for a lab). Production: Elasticsearch/OpenSearch or Cassandra,
+  # or swap to Grafana Tempo on Azure Blob. Receives OTLP from the collector on :4317, UI on :16686.
+  source:
+    repoURL: https://jaegertracing.github.io/helm-charts
+    chart: jaeger
+    targetRevision: [[ v.jaeger ]]
+    helm:
+      valuesObject:
+        storage:
+          type: memory

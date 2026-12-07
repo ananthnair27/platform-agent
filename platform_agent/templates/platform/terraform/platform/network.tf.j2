@@ -1,0 +1,29 @@
+resource "azurerm_virtual_network" "platform" {
+  name                = "vnet-${local.base}"
+  resource_group_name = azurerm_resource_group.platform.name
+  location            = var.location
+  address_space       = [var.address_space]
+  tags                = local.tags
+}
+
+# Azure CNI Overlay: nodes get VNet IPs from this subnet, pods get IPs from a private overlay range,
+# so a /20 for nodes is plenty and the VNet is not exhausted by pods.
+resource "azurerm_subnet" "aks_nodes" {
+  name                 = "snet-aks-nodes"
+  resource_group_name  = azurerm_resource_group.platform.name
+  virtual_network_name = azurerm_virtual_network.platform.name
+  address_prefixes     = [cidrsubnet(var.address_space, 4, 0)]
+}
+
+# The public entry point. Envoy Gateway's LoadBalancer Service claims this static IP by name
+# (annotations in gitops/platform-config/envoyproxy.yaml); AKS then programs the Azure Load Balancer.
+resource "azurerm_public_ip" "gateway" {
+  name                = "pip-${local.base}-gateway"
+  resource_group_name = azurerm_resource_group.platform.name
+  location            = var.location
+  allocation_method   = "Static"
+  sku                 = "Standard"
+  zones               = ["1", "2", "3"]
+  domain_name_label   = "${local.base}-gw-${random_string.suffix.result}"
+  tags                = local.tags
+}

@@ -1,0 +1,31 @@
+terraform {
+  required_version = ">= 1.9"
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "[[ v.azurerm ]]"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "[[ v.random ]]"
+    }
+  }
+
+  # Partial backend config: CI passes resource_group_name, storage_account_name and container_name
+  # from GitHub variables (-backend-config), so no environment-specific names are committed.
+  backend "azurerm" {
+    key              = "[[ p.environment ]]/platform.tfstate"
+    use_oidc         = true
+    use_azuread_auth = true
+  }
+}
+
+provider "azurerm" {
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy = false
+    }
+  }
+  use_oidc            = true
+  storage_use_azuread = true
+}

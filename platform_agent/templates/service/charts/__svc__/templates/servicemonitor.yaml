@@ -1,0 +1,17 @@
+{{- if .Values.metrics.path }}
+# Picked up by the Prometheus Operator (kube-prometheus-stack) in any namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "svc.name" . }}
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "svc.selector" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: {{ .Values.metrics.path }}
+      interval: 30s
+{{- end }}

@@ -1,0 +1,22 @@
+# Bootstrap stack: run ONCE by a human with `az login` (Owner on the subscription).
+# It creates what every other stack needs before CI can run: the Terraform state storage
+# and the two GitHub OIDC identities. Its own state is local; keep terraform.tfstate out of git
+# (.gitignore covers it) or migrate it into the new storage account afterwards.
+terraform {
+  required_version = ">= 1.9"
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "[[ v.azurerm ]]"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "[[ v.random ]]"
+    }
+  }
+}
+
+provider "azurerm" {
+  features {}
+  storage_use_azuread = true # state account has shared keys disabled: Entra ID auth only
+}

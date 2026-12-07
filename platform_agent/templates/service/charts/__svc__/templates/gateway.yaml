@@ -1,0 +1,70 @@
+{{- if .Values.route.hostname }}
+# This service's HTTPS listener. The platform GatewayClass merges every Gateway into one Envoy fleet
+# behind one Azure Load Balancer (EnvoyProxy mergeGateways), so a Gateway per service costs nothing extra.
+# cert-manager sees the annotation and issues {{ include "svc.name" . }}-tls from Let's Encrypt (HTTP-01).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "svc.name" . }}
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.route.clusterIssuer }}
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.route.hostname | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ include "svc.name" . }}-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "svc.name" . }}
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ include "svc.name" . }}
+      sectionName: https
+  hostnames:
+    - {{ .Values.route.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .Values.route.pathPrefix }}
+      backendRefs:
+        - name: {{ include "svc.name" . }}
+          port: 80
+---
+# Plain HTTP on the shared platform Gateway: redirect to HTTPS (ACME challenge routes are more specific and win).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "svc.name" . }}-redirect
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.route.redirectGateway.name }}
+      namespace: {{ .Values.route.redirectGateway.namespace }}
+      sectionName: http
+  hostnames:
+    - {{ .Values.route.hostname | quote }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+{{- end }}

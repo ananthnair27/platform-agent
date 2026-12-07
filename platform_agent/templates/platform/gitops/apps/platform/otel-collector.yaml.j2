@@ -1,0 +1,69 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-collector
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+  # OpenTelemetry Collector as a daemonset: one per node. Apps (and the agents) send OTLP to it;
+  # it also tails container logs. Fan-out: traces -> Jaeger, metrics -> Prometheus, logs -> Loki.
+  source:
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    targetRevision: [[ v.otel_collector ]]
+    helm:
+      releaseName: otel
+      valuesObject:
+        fullnameOverride: otel-collector
+        mode: daemonset
+        image:
+          repository: otel/opentelemetry-collector-contrib
+        presets:
+          logsCollection:
+            enabled: true
+          kubernetesAttributes:
+            enabled: true
+        service:
+          enabled: true          # node-local routing: internalTrafficPolicy Local
+        ports:
+          prom-exporter:
+            enabled: true
+            containerPort: 8889
+            servicePort: 8889
+            protocol: TCP
+        serviceMonitor:
+          enabled: true
+          metricsEndpoints:
+            - port: prom-exporter
+        config:
+          exporters:
+            otlp/jaeger:
+              endpoint: jaeger.observability.svc:4317
+              tls:
+                insecure: true
+            prometheus:
+              endpoint: ${env:MY_POD_IP}:8889
+            otlphttp/loki:
+              endpoint: http://loki.observability.svc:3100/otlp
+          service:
+            pipelines:
+              traces:
+                exporters: [otlp/jaeger]
+              metrics:
+                exporters: [prometheus]
+              logs:
+                exporters: [otlphttp/loki]

@@ -1,0 +1,21 @@
+# Written into charts/[[ s.name ]]/values-[[ p.environment ]].yaml by the terraform workflow after apply.
+output "helm_values" {
+  value = {
+    workloadIdentity = {
+      clientId = azurerm_user_assigned_identity.workload.client_id
+      tenantId = local.platform.tenant_id
+    }
+    keyVault = {
+      name = local.platform.key_vault_name
+    }
+    image = {
+      registry = local.platform.acr_login_server
+    }
+  }
+}
+[% if s.app_repo %]
+# Set as the app repo's GitHub *variable* AZURE_CLIENT_ID_ACR_PUSH (an identifier, not a secret).
+output "ci_client_id" {
+  value = azurerm_user_assigned_identity.ci.client_id
+}
+[% endif %]

@@ -1,0 +1,143 @@
+data "azurerm_subscription" "current" {}
+
+locals {
+  base    = "${var.prefix}-${var.environment}"
+  compact = replace(local.base, "-", "")
+  tags = {
+    environment = var.environment
+    managed-by  = "terraform"
+    stack       = "bootstrap"
+  }
+  github_issuer = "https://token.actions.githubusercontent.com"
+  repo          = "${var.github_owner}/${var.infra_repo}"
+}
+
+resource "random_string" "suffix" {
+  length  = 5
+  upper   = false
+  special = false
+}
+
+resource "azurerm_resource_group" "tfstate" {
+  name     = "rg-${local.base}-tfstate"
+  location = var.location
+  tags     = local.tags
+}
+
+# Remote state: versioned blobs, soft delete, no public access, no shared keys (Entra ID only).
+# The azurerm backend locks state with a blob lease, so two pipelines can never apply at once.
+resource "azurerm_storage_account" "tfstate" {
+  name                            = "st${local.compact}tf${random_string.suffix.result}"
+  resource_group_name             = azurerm_resource_group.tfstate.name
+  location                        = var.location
+  account_tier                    = "Standard"
+  account_replication_type        = "ZRS"
+  min_tls_version                 = "TLS1_2"
+  allow_nested_items_to_be_public = false
+  shared_access_key_enabled       = false
+  tags                            = local.tags
+
+  blob_properties {
+    versioning_enabled = true
+    delete_retention_policy {
+      days = 14
+    }
+    container_delete_retention_policy {
+      days = 14
+    }
+  }
+}
+
+resource "azurerm_storage_container" "tfstate" {
+  name                  = "tfstate"
+  storage_account_id    = azurerm_storage_account.tfstate.id
+  container_access_type = "private"
+}
+
+# Two identities for GitHub Actions, federated with GitHub's OIDC issuer: no client secret exists anywhere.
+#   plan  - trusted for pull requests; can read the subscription and lock/read state.
+#   apply - trusted only for the protected GitHub Environment "[[ p.environment ]]" (required reviewers);
+#           can change resources and grant roles (managed identities for workloads).
+resource "azurerm_user_assigned_identity" "github_plan" {
+  name                = "id-${local.base}-github-plan"
+  resource_group_name = azurerm_resource_group.tfstate.name
+  location            = var.location
+  tags                = local.tags
+}
+
+resource "azurerm_user_assigned_identity" "github_apply" {
+  name                = "id-${local.base}-github-apply"
+  resource_group_name = azurerm_resource_group.tfstate.name
+  location            = var.location
+  tags                = local.tags
+}
+
+resource "azurerm_federated_identity_credential" "plan_pull_request" {
+  name      = "github-pull-request"
+  user_assigned_identity_id = azurerm_user_assigned_identity.github_plan.id
+  audience  = ["api://AzureADTokenExchange"]
+  issuer    = local.github_issuer
+  subject   = "repo:${local.repo}:pull_request"
+}
+
+resource "azurerm_federated_identity_credential" "plan_main" {
+  name      = "github-main"
+  user_assigned_identity_id = azurerm_user_assigned_identity.github_plan.id
+  audience  = ["api://AzureADTokenExchange"]
+  issuer    = local.github_issuer
+  subject   = "repo:${local.repo}:ref:refs/heads/main"
+}
+
+resource "azurerm_federated_identity_credential" "apply_environment" {
+  name      = "github-environment-${var.environment}"
+  user_assigned_identity_id = azurerm_user_assigned_identity.github_apply.id
+  audience  = ["api://AzureADTokenExchange"]
+  issuer    = local.github_issuer
+  subject   = "repo:${local.repo}:environment:${var.environment}"
+}
+
+resource "azurerm_role_assignment" "plan_reader" {
+  scope                = data.azurerm_subscription.current.id
+  role_definition_name = "Reader"
+  principal_id         = azurerm_user_assigned_identity.github_plan.principal_id
+}
+
+resource "azurerm_role_assignment" "apply_contributor" {
+  scope                = data.azurerm_subscription.current.id
+  role_definition_name = "Contributor"
+  principal_id         = azurerm_user_assigned_identity.github_apply.principal_id
+}
+
+# Needed to create role assignments (AcrPull for AKS, Key Vault roles for workloads).
+# Narrower than Owner / User Access Administrator: it cannot grant Owner, UAA or itself.
+resource "azurerm_role_assignment" "apply_rbac_admin" {
+  scope                = data.azurerm_subscription.current.id
+  role_definition_name = "Role Based Access Control Administrator"
+  principal_id         = azurerm_user_assigned_identity.github_apply.principal_id
+  condition_version    = "2.0"
+  condition            = <<-COND
+    (
+      (!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'}))
+      OR
+      (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidNotEquals {8e3af657-a8ff-443c-a75c-2fe8c4bcb635, 18d7d88d-d35e-4fb5-a5c3-7773c20a72d9, f58310d9-a9f6-439a-9e8d-f62e7b41a168})
+    )
+    AND
+    (
+      (!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'}))
+      OR
+      (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidNotEquals {8e3af657-a8ff-443c-a75c-2fe8c4bcb635, 18d7d88d-d35e-4fb5-a5c3-7773c20a72d9, f58310d9-a9f6-439a-9e8d-f62e7b41a168})
+    )
+  COND
+}
+
+resource "azurerm_role_assignment" "state_plan" {
+  scope                = azurerm_storage_account.tfstate.id
+  role_definition_name = "Storage Blob Data Contributor" # plan takes the state lock (a blob lease)
+  principal_id         = azurerm_user_assigned_identity.github_plan.principal_id
+}
+
+resource "azurerm_role_assignment" "state_apply" {
+  scope                = azurerm_storage_account.tfstate.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.github_apply.principal_id
+}

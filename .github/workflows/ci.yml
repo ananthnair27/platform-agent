@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: azure/setup-helm@v4
+      - uses: terraform-linters/setup-tflint@v4
+      - name: kubeconform and gitleaks
+        run: |
+          curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar xz gitleaks
+          sudo mv kubeconform gitleaks /usr/local/bin/
+      - name: gitleaks (this repository, every commit)
+        run: gitleaks git --redact --verbose --exit-code 1 .
+      - run: pip install -r requirements.txt pytest
+      - name: unit + end-to-end tests (real terraform, helm, kubeconform)
+        run: python -m pytest -q
+      - name: agent run on the example (offline)
+        run: python -m platform_agent run --service examples/services/url-shortener.yaml --out out/infra
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-infra
+          path: out/infra
+          include-hidden-files: true

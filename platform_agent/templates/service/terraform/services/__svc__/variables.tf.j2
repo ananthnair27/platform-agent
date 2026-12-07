@@ -1,0 +1,18 @@
+# The state backend location comes from CI (TF_VAR_tfstate_*), the same GitHub variables the backend uses.
+variable "tfstate_resource_group" {
+  type = string
+}
+
+variable "tfstate_storage_account" {
+  type = string
+}
+
+variable "tfstate_container" {
+  type    = string
+  default = "tfstate"
+}
+
+variable "environment" {
+  type    = string
+  default = "[[ p.environment ]]"
+}

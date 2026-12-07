@@ -1,0 +1,39 @@
+# Configure an Ubuntu ops/jump VM (or self-hosted GitHub runner) with the platform CLI tools.
+# Ansible's job on an AKS platform is small and honest: hosts outside Kubernetes, plus day-0 bootstrap.
+- name: Ops VM tooling
+  hosts: ops
+  become: true
+  tasks:
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, gnupg, jq, unzip, git]
+        state: present
+        update_cache: true
+
+    - name: Microsoft package signing key
+      ansible.builtin.get_url:
+        url: https://packages.microsoft.com/keys/microsoft.asc
+        dest: /etc/apt/keyrings/microsoft.asc
+        mode: "0644"
+
+    - name: Azure CLI repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/microsoft.asc] https://packages.microsoft.com/repos/azure-cli/ {{ ansible_distribution_release }} main"
+        state: present
+
+    - name: Azure CLI
+      ansible.builtin.apt:
+        name: azure-cli
+        state: present
+        update_cache: true
+
+    - name: kubectl and kubelogin (via az)
+      ansible.builtin.command: az aks install-cli --install-location /usr/local/bin/kubectl --kubelogin-install-location /usr/local/bin/kubelogin
+      args:
+        creates: /usr/local/bin/kubelogin
+
+    - name: Helm
+      ansible.builtin.shell: set -o pipefail && curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      args:
+        executable: /bin/bash
+        creates: /usr/local/bin/helm
