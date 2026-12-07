@@ -22,6 +22,7 @@ jobs:
         with:
           terraform_wrapper: false
       - uses: azure/setup-helm@v4
+      - uses: terraform-linters/setup-tflint@v4
       - name: kubeconform and gitleaks
         run: |
           curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform

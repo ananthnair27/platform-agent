@@ -16,8 +16,3 @@ variable "environment" {
   type    = string
   default = "[[ p.environment ]]"
 }
-
-variable "github_owner" {
-  type    = string
-  default = "[[ p.github_owner or 'CHANGE-ME' ]]"
-}

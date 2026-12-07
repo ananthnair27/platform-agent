@@ -5,7 +5,7 @@ Checks (each returns passed | failed | skipped, with detail):
   yaml           every YAML file parses (Helm templates are checked after rendering instead)
   secrets        built-in secret patterns over every file, plus gitleaks when installed
   policy         built-in rules on Terraform, rendered manifests and workflows (see POLICY_RULES)
-  terraform      per stack: terraform fmt -check, init -backend=false, validate
+  terraform      per stack: terraform fmt -check, init -backend=false, validate, tflint (when installed)
   helm           per chart: helm lint and helm template (with CI placeholder values so every branch renders)
   kubeconform    rendered charts and gitops/ against Kubernetes + CRD JSON schemas (strict)
 
@@ -206,8 +206,14 @@ def _check_stack(tf: str, stack: Path, rel: str, env: dict) -> Check:
     if code != 0:
         return Check("terraform", rel, "failed", "terraform init -backend=false:\n" + _tail(msg))
     code, msg = _run([tf, "validate", "-no-color"], cwd=stack, env=env)
+    if code != 0:
+        return Check("terraform", rel, "failed", _tail(msg))
+    tflint = shutil.which("tflint")
+    if not tflint:
+        return Check("terraform", rel, "passed", "fmt, init, validate (tflint not installed)")
+    code, msg = _run([tflint, "--no-color"], cwd=stack, env=env)
     return Check("terraform", rel, "passed" if code == 0 else "failed",
-                 "fmt, init, validate" if code == 0 else _tail(msg))
+                 "fmt, init, validate, tflint" if code == 0 else "tflint:\n" + _tail(msg))
 
 
 def render_charts(root: Path) -> tuple[list[Check], dict[str, str]]:
