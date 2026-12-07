@@ -1,0 +1,13 @@
+# Copy these into the infra repo's GitHub settings -> Secrets and variables -> Actions -> *Variables*
+# (they are identifiers, not secrets; nothing here grants access without GitHub's OIDC token).
+output "github_variables" {
+  value = {
+    AZURE_TENANT_ID              = data.azurerm_subscription.current.tenant_id
+    AZURE_SUBSCRIPTION_ID        = data.azurerm_subscription.current.subscription_id
+    AZURE_CLIENT_ID_PLAN         = azurerm_user_assigned_identity.github_plan.client_id
+    AZURE_CLIENT_ID_APPLY        = azurerm_user_assigned_identity.github_apply.client_id
+    TFSTATE_RESOURCE_GROUP       = azurerm_resource_group.tfstate.name
+    TFSTATE_STORAGE_ACCOUNT      = azurerm_storage_account.tfstate.name
+    TFSTATE_CONTAINER            = azurerm_storage_container.tfstate.name
+  }
+}

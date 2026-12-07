@@ -1,0 +1,48 @@
+output "resource_group_name" {
+  value = azurerm_resource_group.platform.name
+}
+
+output "aks_name" {
+  value = azurerm_kubernetes_cluster.platform.name
+}
+
+output "aks_id" {
+  value = azurerm_kubernetes_cluster.platform.id
+}
+
+output "aks_oidc_issuer_url" {
+  description = "Issuer that Entra trusts for Workload Identity federated credentials."
+  value       = azurerm_kubernetes_cluster.platform.oidc_issuer_url
+}
+
+output "acr_id" {
+  value = azurerm_container_registry.platform.id
+}
+
+output "acr_login_server" {
+  value = azurerm_container_registry.platform.login_server
+}
+
+output "key_vault_id" {
+  value = azurerm_key_vault.platform.id
+}
+
+output "key_vault_name" {
+  value = azurerm_key_vault.platform.name
+}
+
+output "tenant_id" {
+  value = data.azurerm_client_config.current.tenant_id
+}
+
+output "gateway_public_ip" {
+  value = azurerm_public_ip.gateway.ip_address
+}
+
+output "gateway_public_ip_name" {
+  value = azurerm_public_ip.gateway.name
+}
+
+output "gateway_fqdn" {
+  value = azurerm_public_ip.gateway.fqdn
+}

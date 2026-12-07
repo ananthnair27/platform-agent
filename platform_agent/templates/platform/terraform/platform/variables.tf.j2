@@ -1,0 +1,57 @@
+variable "prefix" {
+  type    = string
+  default = "[[ p.prefix ]]"
+}
+
+variable "environment" {
+  type    = string
+  default = "[[ p.environment ]]"
+}
+
+variable "location" {
+  type    = string
+  default = "[[ p.location ]]"
+}
+
+variable "address_space" {
+  type    = string
+  default = "[[ p.address_space ]]"
+}
+
+variable "kubernetes_version" {
+  description = "AKS version; null = the default GA version when the cluster is created."
+  type        = string
+  default     = [% if p.aks.kubernetes_version %]"[[ p.aks.kubernetes_version ]]"[% else %]null[% endif %]
+}
+
+variable "system_vm_size" {
+  type    = string
+  default = "[[ p.aks.system_vm_size ]]"
+}
+
+variable "user_vm_size" {
+  type    = string
+  default = "[[ p.aks.user_vm_size ]]"
+}
+
+variable "user_min_count" {
+  type    = number
+  default = [[ p.aks.user_min_count ]]
+}
+
+variable "user_max_count" {
+  type    = number
+  default = [[ p.aks.user_max_count ]]
+}
+
+variable "aks_admin_group_object_ids" {
+  description = "Entra ID groups that get cluster-admin through Azure RBAC. Set via TF_VAR_aks_admin_group_object_ids."
+  type        = list(string)
+  default     = [% if p.aks.admin_group_object_ids %][[ p.aks.admin_group_object_ids | tojson ]][% else %][][% endif %]
+}
+
+variable "api_server_authorized_ip_ranges" {
+  description = "CIDRs allowed to reach the Kubernetes API. Empty = public API (fine for a lab, not for prod)."
+  type        = list(string)
+  default     = []
+}

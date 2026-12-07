@@ -1,0 +1,22 @@
+# App of Apps. Applied once by ansible/playbooks/bootstrap-argocd.yml after Argo CD is installed.
+# From then on Argo CD manages everything under gitops/apps, including new services the agent adds.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: [[ repo_url ]]
+    targetRevision: main
+    path: gitops/apps
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

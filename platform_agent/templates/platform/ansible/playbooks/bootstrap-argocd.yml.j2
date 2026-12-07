@@ -1,0 +1,61 @@
+# Day-0 cluster bootstrap: the one thing GitOps cannot do for itself is install the GitOps engine.
+# Run once after `terraform apply` of terraform/platform:
+#   az aks get-credentials -g rg-[[ p.base ]]-platform -n aks-[[ p.base ]]
+#   kubelogin convert-kubeconfig -l azurecli
+#   ansible-galaxy collection install -r ansible/requirements.yml
+#   ansible-playbook ansible/playbooks/bootstrap-argocd.yml -i localhost, -c local
+# After this, every change to the cluster goes through git and Argo CD.
+- name: Install Argo CD and the root App of Apps
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    argocd_chart_version: "[[ v.argocd ]]"
+    repo_url: "[[ repo_url ]]"
+  tasks:
+    - name: Add the Argo Helm repository
+      kubernetes.core.helm_repository:
+        name: argo
+        repo_url: https://argoproj.github.io/argo-helm
+
+    - name: Install Argo CD
+      kubernetes.core.helm:
+        name: argocd
+        chart_ref: argo/argo-cd
+        chart_version: "{{ argocd_chart_version }}"
+        release_namespace: argocd
+        create_namespace: true
+        wait: true
+        values:
+          configs:
+            params:
+              server.insecure: false
+            cm:
+              # Sync waves across Applications need Argo CD to report Application health.
+              resource.customizations.health.argoproj.io_Application: |
+                hs = {}
+                hs.status = "Progressing"
+                hs.message = ""
+                if obj.status ~= nil and obj.status.health ~= nil then
+                  hs.status = obj.status.health.status
+                  if obj.status.health.message ~= nil then
+                    hs.message = obj.status.health.message
+                  end
+                end
+                return hs
+              # Entra ID SSO for the Argo CD UI (fill in after registering an app; see README).
+              # oidc.config: |
+              #   name: Entra ID
+              #   issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
+              #   clientID: <app-client-id>
+              #   clientSecret: $oidc.entra.clientSecret
+              #   requestedScopes: ["openid", "profile", "email"]
+
+    - name: Register the infra repo (private repo needs a read-only deploy key or GitHub App; set it in the UI or via a Secret)
+      ansible.builtin.debug:
+        msg: "If {{ repo_url }} is private, add repository credentials to Argo CD before the root app can sync."
+
+    - name: Apply the root App of Apps
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ playbook_dir }}/../../gitops/bootstrap/root-app.yaml"

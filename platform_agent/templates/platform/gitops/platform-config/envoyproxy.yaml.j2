@@ -1,0 +1,30 @@
+# How Envoy Gateway runs Envoy: all Gateways merged into one Envoy deployment, exposed by one
+# Service of type LoadBalancer that claims the static public IP Terraform created. The Azure cloud
+# provider in AKS turns that Service into an Azure Load Balancer rule (L4); Envoy does L7 behind it.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: platform
+  namespace: envoy-gateway-system
+spec:
+  mergeGateways: true
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+      envoyService:
+        type: LoadBalancer
+        externalTrafficPolicy: Local
+        annotations:
+          service.beta.kubernetes.io/azure-load-balancer-resource-group: rg-[[ p.base ]]-platform
+          service.beta.kubernetes.io/azure-pip-name: pip-[[ p.base ]]-gateway
+  telemetry:
+    tracing:
+      samplingRate: 10
+      provider:
+        type: OpenTelemetry
+        host: otel-collector.observability.svc.cluster.local
+        port: 4317
+    metrics:
+      prometheus: {}

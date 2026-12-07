@@ -1,0 +1,37 @@
+# Argo CD deploys [[ s.name ]] from this repo: the Helm chart plus the [[ p.environment ]] values file.
+# CI never touches the cluster; changing the image tag in git is how a release happens.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: [[ s.name ]]
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: [[ repo_url ]]
+    targetRevision: main
+    path: charts/[[ s.name ]]
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-[[ p.environment ]].yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: [[ s.namespace ]]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

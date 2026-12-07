@@ -1,0 +1,23 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+# Kubernetes / cloud credentials
+kubeconfig
+*.kubeconfig
+.kube/
+.azure/
+# Local env and Ansible inventory
+.env
+.env.*
+ansible/inventory/hosts.ini
+*.pem
+*.key

@@ -1,0 +1,166 @@
+# Terraform for the platform and every service stack.
+#   pull request -> fmt, validate, tflint, checkov, plan (plan identity: read-only + state lock), plan as PR comment
+#   merge to main -> apply platform, then services (apply identity, only inside the protected
+#                    "[[ p.environment ]]" GitHub Environment, so a human approves every apply)
+# Auth is OIDC: GitHub issues a short-lived token, Entra trusts it via a federated credential on a
+# managed identity (terraform/bootstrap). There is no Azure secret in this repository or its settings.
+name: terraform
+
+on:
+  pull_request:
+    paths: ["terraform/**", ".github/workflows/terraform.yml"]
+  push:
+    branches: [main]
+    paths: ["terraform/**", ".github/workflows/terraform.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_tfstate_resource_group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+  TF_VAR_tfstate_storage_account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+  TF_VAR_tfstate_container: ${{ vars.TFSTATE_CONTAINER }}
+  TF_VAR_aks_admin_group_object_ids: ${{ vars.AKS_ADMIN_GROUP_OBJECT_IDS || '[]' }}
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  stacks:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.list.outputs.services }}
+      stacks: ${{ steps.list.outputs.stacks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: |
+          services=$(ls terraform/services 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "stacks=$(echo "$services" | jq -c '["platform"] + map("services/" + .)')" >> "$GITHUB_OUTPUT"
+
+  plan:
+    if: github.event_name == 'pull_request'
+    needs: stacks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: ${{ fromJSON(needs.stacks.outputs.stacks) }}
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+    defaults:
+      run:
+        working-directory: terraform/${{ matrix.stack }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - name: init
+        run: >
+          terraform init -input=false
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
+      - run: terraform validate
+      - uses: terraform-linters/setup-tflint@v4
+      - run: tflint --recursive
+      - name: checkov (IaC security scan)
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform/${{ matrix.stack }}
+          framework: terraform
+          soft_fail: true   # report-only at first; make it blocking once the baseline is clean
+      - name: plan
+        id: plan
+        run: |
+          set +e
+          terraform plan -input=false -lock-timeout=5m -no-color -out=tfplan > plan.txt 2>&1
+          code=$?
+          tail -c 60000 plan.txt > plan-trimmed.txt
+          exit $code
+      - name: comment plan on the PR
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'terraform/${{ matrix.stack }}/plan-trimmed.txt';
+            const plan = fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : 'plan did not run';
+            await github.rest.issues.createComment({
+              ...context.repo, issue_number: context.issue.number,
+              body: `### terraform plan: \`${{ matrix.stack }}\` (${{ steps.plan.outcome }})\n\`\`\`\n${plan}\n\`\`\``,
+            });
+
+  apply-platform:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: [[ p.environment ]]      # protected: required reviewers approve before this job starts
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_APPLY }}
+    defaults:
+      run:
+        working-directory: terraform/platform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: >
+          terraform init -input=false
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
+      - run: terraform apply -input=false -lock-timeout=5m -auto-approve
+
+  apply-services:
+    needs: [stacks, apply-platform]
+    if: needs.stacks.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    environment: [[ p.environment ]]
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    strategy:
+      max-parallel: 2
+      matrix:
+        service: ${{ fromJSON(needs.stacks.outputs.services) }}
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_APPLY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: apply
+        working-directory: terraform/services/${{ matrix.service }}
+        run: |
+          terraform init -input=false \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
+          terraform apply -input=false -lock-timeout=5m -auto-approve
+          terraform output -json helm_values > "$RUNNER_TEMP/helm_values.json"
+      - name: write Terraform outputs into the Helm values for this environment
+        run: |
+          yq -P -o yaml "$RUNNER_TEMP/helm_values.json" > charts/${{ matrix.service }}/values-[[ p.environment ]].yaml
+          sed -i '1i # Written by the terraform workflow from `terraform output helm_values`. Do not edit by hand.' \
+            charts/${{ matrix.service }}/values-[[ p.environment ]].yaml
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: tf-outputs/${{ matrix.service }}
+          title: "chore(${{ matrix.service }}): sync [[ p.environment ]] values from Terraform outputs"
+          commit-message: "chore(${{ matrix.service }}): sync [[ p.environment ]] values from Terraform outputs"
+          body: Identity client ID, tenant, registry and Key Vault name from `terraform output helm_values`. Merging lets Argo CD roll them out.

@@ -1,0 +1,19 @@
+# The URL shortener built by the SDLC orchestrator (ananthnair27/URL_Shortner), deployed on AKS.
+name: url-shortener
+description: URL shortener API (create short codes, redirect, stats)
+image: url-shortener
+tag: 0.1.0
+port: 8080
+hostname: short.example.com
+path_prefix: /
+health_path: /healthz
+metrics_path: /metrics
+min_replicas: 2
+max_replicas: 6
+env:
+  LOG_LEVEL: info
+  BASE_URL: https://short.example.com
+secrets:
+  - key_vault_secret: url-shortener-db-url
+    env: DATABASE_URL
+app_repo: ananthnair27/URL_Shortner

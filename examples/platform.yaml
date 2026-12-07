@@ -1,0 +1,14 @@
+# The shared platform for one environment. Identifiers only: no secrets, no tenant or subscription IDs.
+prefix: sda
+environment: dev
+location: eastus2
+github_owner: ananthnair27
+infra_repo: platform-infra
+address_space: 10.40.0.0/16
+acme_email: platform-team@example.com
+aks:
+  system_vm_size: Standard_D4s_v5
+  user_vm_size: Standard_D4s_v5
+  user_min_count: 2
+  user_max_count: 5
+  admin_group_object_ids: []   # set AKS_ADMIN_GROUP_OBJECT_IDS as a GitHub variable instead

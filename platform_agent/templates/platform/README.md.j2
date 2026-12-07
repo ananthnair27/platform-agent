@@ -1,0 +1,28 @@
+# [[ p.infra_repo ]]
+
+Azure platform for **[[ p.base ]]**, generated and maintained by
+[platform-agent](https://github.com/[[ p.github_owner or 'OWNER' ]]/platform-agent). Changes arrive as pull requests;
+a human reviews the Terraform plan and merges.
+
+| Path | What | Applied by |
+|---|---|---|
+| `terraform/bootstrap/` | State storage + GitHub OIDC identities | a human, once (`az login`) |
+| `terraform/platform/` | RG, VNet, AKS (Entra RBAC, Workload Identity, CSI), ACR, Key Vault, public IP | GitHub Actions |
+| `terraform/services/<svc>/` | Per-service managed identities and least-privilege roles | GitHub Actions |
+| `charts/<svc>/` | Helm chart per service | Argo CD |
+| `gitops/apps/` | Argo CD Applications (App of Apps) | Argo CD |
+| `gitops/platform-config/` | GatewayClass, EnvoyProxy, shared Gateway, ClusterIssuer | Argo CD |
+| `ansible/` | Day-0 Argo CD bootstrap, ops VM tooling | a human, once |
+| `app-ci/<svc>/` | Workflow to copy into each app repo (build, scan, push, bump tag) | the app repo |
+
+## First-time setup
+
+1. `cd terraform/bootstrap && terraform init && terraform apply` (needs Owner on the subscription).
+2. Copy `terraform output github_variables` into **Settings → Secrets and variables → Actions → Variables**.
+   Add `AKS_ADMIN_GROUP_OBJECT_IDS` (a JSON list of Entra group IDs).
+3. Create the GitHub Environment **[[ p.environment ]]** with required reviewers.
+4. Merge a PR touching `terraform/` → the workflow applies the platform, then services.
+5. Run `ansible/playbooks/bootstrap-argocd.yml` once. Argo CD then syncs everything in `gitops/apps`.
+6. Point each service's DNS name at the gateway public IP (`terraform output gateway_public_ip`).
+
+No secrets live in this repository: CI uses OIDC, pods use Workload Identity + Key Vault.

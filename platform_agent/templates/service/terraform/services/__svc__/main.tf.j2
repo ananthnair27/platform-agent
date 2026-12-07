@@ -1,0 +1,78 @@
+# Azure side of service "[[ s.name ]]": its own identities and the narrowest roles they need.
+# Reads the shared platform's outputs (AKS OIDC issuer, ACR, Key Vault) from the platform state.
+
+data "terraform_remote_state" "platform" {
+  backend = "azurerm"
+  config = {
+    resource_group_name  = var.tfstate_resource_group
+    storage_account_name = var.tfstate_storage_account
+    container_name       = var.tfstate_container
+    key                  = "${var.environment}/platform.tfstate"
+    use_oidc             = true
+    use_azuread_auth     = true
+  }
+}
+
+locals {
+  platform  = data.terraform_remote_state.platform.outputs
+  service   = "[[ s.name ]]"
+  namespace = "[[ s.namespace ]]"
+  tags = {
+    environment = var.environment
+    managed-by  = "terraform"
+    service     = local.service
+  }
+}
+
+# --- Workload Identity: the pod's Kubernetes service account is federated to this managed identity.
+#     Entra exchanges the pod's projected service-account token for an Azure token. No secret in the pod.
+resource "azurerm_user_assigned_identity" "workload" {
+  name                = "id-${local.service}-${var.environment}-workload"
+  resource_group_name = local.platform.resource_group_name
+  location            = data.azurerm_resource_group.platform.location
+  tags                = local.tags
+}
+
+data "azurerm_resource_group" "platform" {
+  name = local.platform.resource_group_name
+}
+
+resource "azurerm_federated_identity_credential" "workload" {
+  name                      = "aks-${local.namespace}-${local.service}"
+  user_assigned_identity_id = azurerm_user_assigned_identity.workload.id
+  audience                  = ["api://AzureADTokenExchange"]
+  issuer                    = local.platform.aks_oidc_issuer_url
+  subject                   = "system:serviceaccount:${local.namespace}:${local.service}"
+}
+[% if s.secrets %]
+# Least privilege: read access to exactly the secrets this service uses, not the whole vault.
+resource "azurerm_role_assignment" "secret_reader" {
+  for_each             = toset([[ s.secrets | map(attribute="key_vault_secret") | list | tojson ]])
+  scope                = "${local.platform.key_vault_id}/secrets/${each.value}"
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.workload.principal_id
+}
+[% endif %]
+[% if s.app_repo %]
+# --- CI identity for the app repo ([[ s.app_repo ]]): GitHub Actions on main may push images to ACR, nothing else.
+resource "azurerm_user_assigned_identity" "ci" {
+  name                = "id-${local.service}-${var.environment}-ci"
+  resource_group_name = local.platform.resource_group_name
+  location            = data.azurerm_resource_group.platform.location
+  tags                = local.tags
+}
+
+resource "azurerm_federated_identity_credential" "ci_main" {
+  name                      = "github-main"
+  user_assigned_identity_id = azurerm_user_assigned_identity.ci.id
+  audience                  = ["api://AzureADTokenExchange"]
+  issuer                    = "https://token.actions.githubusercontent.com"
+  subject                   = "repo:[[ s.app_repo ]]:ref:refs/heads/main"
+}
+
+resource "azurerm_role_assignment" "ci_acr_push" {
+  scope                = local.platform.acr_id
+  role_definition_name = "AcrPush"
+  principal_id         = azurerm_user_assigned_identity.ci.principal_id
+}
+[% endif %]

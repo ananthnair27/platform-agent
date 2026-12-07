@@ -1,0 +1,58 @@
+# Defaults for [[ s.name ]]. Environment-specific values (identity client ID, registry, Key Vault)
+# live in values-[[ p.environment ]].yaml, written from Terraform outputs by the terraform workflow.
+image:
+  registry: ""            # <acr>.azurecr.io, from values-[[ p.environment ]].yaml
+  repository: [[ s.image ]]
+  tag: [[ s.tag | tojson ]]   # bumped by the app repo's CI (never "latest")
+  pullPolicy: IfNotPresent
+
+containerPort: [[ s.port ]]
+healthPath: [[ s.health_path | tojson ]]
+
+replicas:
+  min: [[ s.min_replicas ]]
+  max: [[ s.max_replicas ]]
+  targetCPUUtilizationPercentage: 70
+
+resources:
+  requests:
+    cpu: [[ s.cpu_request | tojson ]]
+    memory: [[ s.memory_request | tojson ]]
+  limits:
+    cpu: [[ s.cpu_limit | tojson ]]
+    memory: [[ s.memory_limit | tojson ]]
+
+env:
+[%- for k, val in s.env.items() %]
+  [[ k ]]: [[ val | tojson ]]
+[%- else %] {}
+[%- endfor %]
+
+workloadIdentity:
+  clientId: ""            # from values-[[ p.environment ]].yaml
+  tenantId: ""
+
+keyVault:
+  name: ""                # from values-[[ p.environment ]].yaml
+  # Key Vault secret name -> environment variable. Values are never in git.
+  secrets:
+[%- for ref in s.secrets %]
+    - name: [[ ref.key_vault_secret ]]
+      env: [[ ref.env ]]
+[%- else %] []
+[%- endfor %]
+
+route:
+  hostname: [[ s.hostname | tojson ]]     # empty = cluster-internal only (no Gateway, no HTTPRoute)
+  pathPrefix: [[ s.path_prefix | tojson ]]
+  clusterIssuer: letsencrypt
+  redirectGateway:
+    name: platform
+    namespace: envoy-gateway-system
+
+metrics:
+  path: [[ s.metrics_path | tojson ]]     # empty = no ServiceMonitor
+
+otel:
+  # Node-local OpenTelemetry Collector (daemonset; the Service uses internalTrafficPolicy: Local).
+  endpoint: http://otel-collector.observability.svc.cluster.local:4317

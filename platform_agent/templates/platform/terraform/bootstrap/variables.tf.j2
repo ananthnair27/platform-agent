@@ -1,0 +1,25 @@
+variable "prefix" {
+  type    = string
+  default = "[[ p.prefix ]]"
+}
+
+variable "environment" {
+  type    = string
+  default = "[[ p.environment ]]"
+}
+
+variable "location" {
+  type    = string
+  default = "[[ p.location ]]"
+}
+
+variable "github_owner" {
+  description = "GitHub user or organization that owns the infra repo (OIDC subject)."
+  type        = string
+  default     = "[[ p.github_owner or 'CHANGE-ME' ]]"
+}
+
+variable "infra_repo" {
+  type    = string
+  default = "[[ p.infra_repo ]]"
+}
