@@ -1,4 +1,4 @@
-# Copy these into the infra repo's GitHub settings -> Secrets and variables -> Actions -> *Variables*
+# scripts/github-setup.sh copies these into the infra repo's GitHub Actions *variables*
 # (they are identifiers, not secrets; nothing here grants access without GitHub's OIDC token).
 output "github_variables" {
   value = {
@@ -9,5 +9,15 @@ output "github_variables" {
     TFSTATE_RESOURCE_GROUP       = azurerm_resource_group.tfstate.name
     TFSTATE_STORAGE_ACCOUNT      = azurerm_storage_account.tfstate.name
     TFSTATE_CONTAINER            = azurerm_storage_container.tfstate.name
+    AKS_ADMIN_GROUP_OBJECT_IDS   = jsonencode(local.aks_admin_group_object_ids)
   }
+}
+
+output "github_environment" {
+  description = "GitHub Environment that gates every apply (the apply identity trusts only this)."
+  value       = var.environment
+}
+
+output "aks_admin_group_object_ids" {
+  value = local.aks_admin_group_object_ids
 }

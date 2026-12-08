@@ -1,4 +1,5 @@
 data "azurerm_subscription" "current" {}
+data "azuread_client_config" "current" {} # whoever runs the bootstrap (`az login`)
 
 locals {
   base    = "${var.prefix}-${var.environment}"
@@ -10,6 +11,9 @@ locals {
   }
   github_issuer = "https://token.actions.githubusercontent.com"
   repo          = "${var.github_owner}/${var.infra_repo}"
+
+  aks_admin_group_object_ids = concat(azuread_group.aks_admins[*].object_id, var.aks_admin_group_object_ids)
+  state_human_object_ids     = concat(local.aks_admin_group_object_ids, var.state_reader_object_ids)
 }
 
 resource "random_string" "suffix" {
@@ -140,4 +144,24 @@ resource "azurerm_role_assignment" "state_apply" {
   scope                = azurerm_storage_account.tfstate.id
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azurerm_user_assigned_identity.github_apply.principal_id
+}
+
+# --- Humans: one Entra security group is cluster-admin on AKS (Azure RBAC) and Key Vault Secrets Officer
+#     (terraform/platform reads its ID from the AKS_ADMIN_GROUP_OBJECT_IDS GitHub variable).
+#     Access is managed by group membership in Entra, never by kubeconfig files or per-user role assignments.
+resource "azuread_group" "aks_admins" {
+  count            = var.create_aks_admin_group ? 1 : 0
+  display_name     = "grp-${local.base}-aks-admins"
+  description      = "Cluster admins for aks-${local.base} (Azure RBAC). Managed by terraform/bootstrap."
+  security_enabled = true
+  owners           = [data.azuread_client_config.current.object_id]
+  members          = distinct(concat([data.azuread_client_config.current.object_id], var.aks_admin_group_members))
+}
+
+# Admins can also read and lock state, so `terraform plan` works from a laptop with `az login`.
+resource "azurerm_role_assignment" "state_humans" {
+  count                = length(local.state_human_object_ids)
+  scope                = azurerm_storage_account.tfstate.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = local.state_human_object_ids[count.index]
 }

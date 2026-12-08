@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Run once, right after `terraform apply` in terraform/bootstrap. It does by script what the README used to
+# ask you to click: copies the bootstrap outputs into this repo's GitHub Actions *variables* and creates the
+# GitHub Environment "[[ p.environment ]]" that gates every terraform apply.
+#
+# Needs: terraform, jq, and the GitHub CLI logged in as a repo admin (`gh auth login`, or GH_TOKEN in .env).
+# Usage: bash scripts/github-setup.sh [owner/repo]      (default: [[ p.github_owner or 'OWNER' ]]/[[ p.infra_repo ]])
+# Safe to re-run: every step overwrites with the same values.
+set -euo pipefail
+
+REPO="${1:-${GITHUB_REPOSITORY:-[[ p.github_owner or 'OWNER' ]]/[[ p.infra_repo ]]}}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BOOTSTRAP="$ROOT/terraform/bootstrap"
+
+for tool in terraform jq gh; do
+  command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
+done
+
+vars_json="$(terraform -chdir="$BOOTSTRAP" output -json github_variables)"
+env_name="$(terraform -chdir="$BOOTSTRAP" output -raw github_environment)"
+
+echo "Setting Actions variables on $REPO (identifiers only, no secrets):"
+for name in $(jq -r 'keys[]' <<<"$vars_json"); do
+  value="$(jq -r --arg k "$name" '.[$k]' <<<"$vars_json")"
+  gh variable set "$name" --repo "$REPO" --body "$value"
+  echo "  $name"
+done
+
+echo "Creating GitHub Environment '$env_name' (you are its required reviewer):"
+me_id="$(gh api user --jq .id)"
+if jq -n --argjson id "$me_id" '{
+      reviewers: [{type: "User", id: $id}],
+      deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}
+    }' | gh api -X PUT "repos/$REPO/environments/$env_name" --input - >/dev/null 2>&1; then
+  # Only main may deploy: the apply identity's federated credential trusts this environment, and the
+  # environment trusts only this branch.
+  if gh api -X POST "repos/$REPO/environments/$env_name/deployment-branch-policies" \
+      -f name=main -f type=branch >/dev/null 2>&1; then
+    echo "  done: required reviewer = you, deployments only from main"
+  else
+    # Never leave "custom policies" with no branch in it: that would block every deployment.
+    jq -n --argjson id "$me_id" '{reviewers: [{type: "User", id: $id}], deployment_branch_policy: null}' \
+      | gh api -X PUT "repos/$REPO/environments/$env_name" --input - >/dev/null
+    echo "  done: required reviewer = you (any branch; the workflow itself only applies from main)"
+  fi
+else
+  # Required reviewers on a *private* repo need GitHub Pro/Team. Fall back to a plain environment:
+  # the apply identity still only trusts this environment, but nobody has to approve.
+  if gh api -X PUT "repos/$REPO/environments/$env_name" >/dev/null 2>&1; then
+    echo "  created WITHOUT required reviewers (your plan does not allow them on a private repo)."
+    echo "  Options: make the repo public, upgrade to GitHub Pro, or keep applies manual (workflow_dispatch)."
+  else
+    echo "  could not create the environment (private repos on GitHub Free have no environments)." >&2
+    echo "  The apply jobs will not get an Azure token until it exists. See README, First-time setup." >&2
+  fi
+fi
+
+echo
+echo "Next: merge a PR that touches terraform/ (plan runs on the PR, apply after merge)."
