@@ -1,6 +1,6 @@
 # Bootstrap stack: run ONCE by a human with `az login` (Owner on the subscription).
-# It creates what every other stack needs before CI can run: the Terraform state storage
-# and the two GitHub OIDC identities. Its own state is local; keep terraform.tfstate out of git
+# It creates what every other stack needs before CI can run: the Terraform state storage,
+# the two GitHub OIDC identities and the Entra group of AKS admins. Its own state is local; keep terraform.tfstate out of git
 # (.gitignore covers it) or migrate it into the new storage account afterwards.
 terraform {
   required_version = ">= 1.9"
@@ -8,6 +8,10 @@ terraform {
     azurerm = {
       source  = "hashicorp/azurerm"
       version = "[[ v.azurerm ]]"
+    }
+    azuread = {
+      source  = "hashicorp/azuread"
+      version = "[[ v.azuread ]]"
     }
     random = {
       source  = "hashicorp/random"
@@ -18,5 +22,9 @@ terraform {
 
 provider "azurerm" {
   features {}
+  subscription_id     = var.subscription_id # null = ARM_SUBSCRIPTION_ID (azurerm 4.x needs one of the two)
   storage_use_azuread = true # state account has shared keys disabled: Entra ID auth only
 }
+
+# Same `az login` session; tenant comes from it (or ARM_TENANT_ID).
+provider "azuread" {}

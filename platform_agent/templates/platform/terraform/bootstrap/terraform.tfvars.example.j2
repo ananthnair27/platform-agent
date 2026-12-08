@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars (gitignored) only if you want to change a default. Then:
+#   az login && export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+#   terraform init && terraform apply
+#   ../../scripts/github-setup.sh
+prefix      = "[[ p.prefix ]]"
+environment = "[[ p.environment ]]"
+location    = "[[ p.location ]]"
+
+# Repo whose GitHub Actions may log in to Azure (OIDC subject repo:<owner>/<repo>:...).
+github_owner = "[[ p.github_owner or 'your-github-user' ]]"
+infra_repo   = "[[ p.infra_repo ]]"
+
+# subscription_id = "00000000-0000-0000-0000-000000000000"   # or ARM_SUBSCRIPTION_ID
+
+# AKS admins: a new Entra group with you in it. Add teammates by object ID
+# (az ad user show --id someone@contoso.com --query id -o tsv), or reuse existing groups.
+create_aks_admin_group     = true
+aks_admin_group_members    = []
+aks_admin_group_object_ids = []
+
+# Extra people/groups who may run `terraform plan` locally (state read + lock). Admins already can.
+state_reader_object_ids = []

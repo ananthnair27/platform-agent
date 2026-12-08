@@ -23,3 +23,33 @@ variable "infra_repo" {
   type    = string
   default = "[[ p.infra_repo ]]"
 }
+
+variable "subscription_id" {
+  description = "Azure subscription to bootstrap. null = read ARM_SUBSCRIPTION_ID from the environment."
+  type        = string
+  default     = null
+}
+
+variable "create_aks_admin_group" {
+  description = "Create the Entra security group whose members are cluster-admin on AKS (you are added to it)."
+  type        = bool
+  default     = true
+}
+
+variable "aks_admin_group_members" {
+  description = "Extra Entra object IDs (users or groups) to add to the created AKS admin group."
+  type        = list(string)
+  default     = []
+}
+
+variable "aks_admin_group_object_ids" {
+  description = "Existing Entra group IDs to use as AKS admins, in addition to (or instead of) the created group."
+  type        = list(string)
+  default     = []
+}
+
+variable "state_reader_object_ids" {
+  description = "Extra Entra object IDs that may read/lock Terraform state (to run `terraform plan` from a laptop)."
+  type        = list(string)
+  default     = []
+}

@@ -18,6 +18,7 @@ kubeconfig
 # Local env and Ansible inventory
 .env
 .env.*
+!.env.example
 ansible/inventory/hosts.ini
 *.pem
 *.key

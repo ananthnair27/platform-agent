@@ -25,6 +25,7 @@ TEMPLATES = Path(__file__).resolve().parent / "templates"
 VERSIONS = {
     "azurerm": "~> 4.81",
     "random": "~> 3.7",
+    "azuread": "~> 3.10",
     "envoy_gateway": "v1.9.1",
     "cert_manager": "v1.21.3",
     "kube_prometheus_stack": "94.5.0",

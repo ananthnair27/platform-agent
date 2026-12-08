@@ -6,7 +6,9 @@ a human reviews the Terraform plan and merges.
 
 | Path | What | Applied by |
 |---|---|---|
-| `terraform/bootstrap/` | State storage + GitHub OIDC identities | a human, once (`az login`) |
+| `terraform/bootstrap/` | State storage, GitHub OIDC identities, AKS admin group | a human, once (`az login`) |
+| `scripts/github-setup.sh` | Bootstrap outputs → GitHub Actions variables + Environment | a human, once |
+| `.env.example` | Every local setting, with placeholders (copy to `.env`) | - |
 | `terraform/platform/` | RG, VNet, AKS (Entra RBAC, Workload Identity, CSI), ACR, Key Vault, public IP | GitHub Actions |
 | `terraform/services/<svc>/` | Per-service managed identities and least-privilege roles | GitHub Actions |
 | `charts/<svc>/` | Helm chart per service | Argo CD |
@@ -17,12 +19,25 @@ a human reviews the Terraform plan and merges.
 
 ## First-time setup
 
-1. `cd terraform/bootstrap && terraform init && terraform apply` (needs Owner on the subscription).
-2. Copy `terraform output github_variables` into **Settings → Secrets and variables → Actions → Variables**.
-   Add `AKS_ADMIN_GROUP_OBJECT_IDS` (a JSON list of Entra group IDs).
-3. Create the GitHub Environment **[[ p.environment ]]** with required reviewers.
-4. Merge a PR touching `terraform/` → the workflow applies the platform, then services.
-5. Run `ansible/playbooks/bootstrap-argocd.yml` once. Argo CD then syncs everything in `gitops/apps`.
-6. Point each service's DNS name at the gateway public IP (`terraform output gateway_public_ip`).
+Everything below runs from your laptop once; after that, every change is a pull request.
+You need `az`, `terraform` (>= 1.9), `gh`, `jq`, and Owner on the Azure subscription.
+
+1. **Local settings.** `cp .env.example .env`, fill in `ARM_SUBSCRIPTION_ID` / `ARM_TENANT_ID`, then
+   `az login && set -a && source .env && set +a`. (Optional: `terraform.tfvars.example` in each stack
+   shows every input with its default; copy to `terraform.tfvars` only to change one.)
+2. **Bootstrap.** `cd terraform/bootstrap && terraform init && terraform apply`. It creates the state storage
+   account, the plan/apply OIDC identities for GitHub Actions and the Entra group `grp-[[ p.base ]]-aks-admins`
+   (you are a member).
+3. **GitHub settings.** `bash scripts/github-setup.sh` copies the bootstrap outputs into this repo's
+   Actions variables (including `AKS_ADMIN_GROUP_OBJECT_IDS`) and creates the GitHub Environment
+   **[[ p.environment ]]** with you as required reviewer. Required reviewers on a *private* repo need GitHub Pro
+   or Team; the script tells you if it had to skip them.
+4. **Platform.** Merge a PR touching `terraform/` → the workflow plans on the PR and, after merge and your
+   approval, applies the platform, then services.
+5. **Argo CD.** Run `ansible/playbooks/bootstrap-argocd.yml` once. Argo CD then syncs everything in `gitops/apps`.
+6. **DNS.** Point each service's DNS name at the gateway public IP (`terraform output gateway_public_ip`).
+
+Bootstrap state stays local (`terraform/bootstrap/terraform.tfstate`, gitignored); keep that file safe or
+migrate it into the new storage account with a `backend "azurerm"` block and `terraform init -migrate-state`.
 
 No secrets live in this repository: CI uses OIDC, pods use Workload Identity + Key Vault.

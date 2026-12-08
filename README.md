@@ -61,7 +61,9 @@ Azure OpenAI providers with JSON-mode output contracts and bounded retries, Lang
 **Output layout** (the `platform-infra` repo):
 
 ```
-terraform/bootstrap/          state storage + GitHub OIDC identities (a human runs once)
+terraform/bootstrap/          state storage, GitHub OIDC identities, AKS admin group (a human runs once)
+scripts/github-setup.sh       bootstrap outputs -> GitHub Actions variables + Environment (a human runs once)
+.env.example                  every local setting with placeholders (copy to .env)
 terraform/platform/           RG, VNet, AKS, ACR, Key Vault, static public IP
 terraform/services/<svc>/     per-service managed identities, federated credentials, least-privilege roles
 charts/<svc>/                 Helm chart (Deployment, Service, HPA, PDB, NetworkPolicy, ServiceMonitor,
@@ -288,9 +290,11 @@ Gatekeeper constraints; multiple environments with promotion; Argo CD Projects p
 
 1. `az login`, then generate the infra code: `python -m platform_agent run --service examples/services/url-shortener.yaml --publish`
    (or `--out` into a local checkout of `platform-infra` and push yourself).
-2. In `platform-infra`: `cd terraform/bootstrap && terraform init && terraform apply` (once, as a subscription Owner).
-3. Copy `terraform output github_variables` into the repo's Actions **variables**; add `AKS_ADMIN_GROUP_OBJECT_IDS`;
-   create the GitHub Environment `dev` with yourself as required reviewer.
+2. In `platform-infra`: `cp .env.example .env`, fill in the subscription and tenant IDs, `set -a; source .env; set +a`,
+   then `cd terraform/bootstrap && terraform init && terraform apply` (once, as a subscription Owner). It creates the
+   state storage, the GitHub OIDC identities and the Entra AKS-admin group.
+3. `bash scripts/github-setup.sh` copies the bootstrap outputs (including `AKS_ADMIN_GROUP_OBJECT_IDS`) into the
+   repo's Actions **variables** and creates the GitHub Environment `dev` with you as required reviewer.
 4. Merge the agent's PR → the `terraform` workflow applies the platform, then the service stack, then opens a PR that
    writes the service's identity IDs into `charts/<svc>/values-dev.yaml`. Merge that too.
 5. `az aks get-credentials ...`, `kubelogin convert-kubeconfig -l azurecli`, then

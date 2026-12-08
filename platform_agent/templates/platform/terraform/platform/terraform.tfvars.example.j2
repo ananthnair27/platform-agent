@@ -1,0 +1,23 @@
+# The [[ p.environment ]] environment. CI does not read this file: it passes the two Entra/IP lists as
+# TF_VAR_* from GitHub variables, and everything else uses the defaults in variables.tf.
+# To plan locally: copy to terraform.tfvars (gitignored), `az login`, init with the backend config
+# from .env.example, then `terraform plan`.
+prefix        = "[[ p.prefix ]]"
+environment   = "[[ p.environment ]]"
+location      = "[[ p.location ]]"
+address_space = "[[ p.address_space ]]"
+
+# null = AKS default GA version at creation; patch upgrades are automatic afterwards.
+kubernetes_version = null
+
+# Dev sizing. D4s_v5 = 4 vCPU / 16 GiB. Cheaper lab option: Standard_D2s_v5 and user_min_count = 1.
+system_vm_size = "[[ p.aks.system_vm_size ]]"
+user_vm_size   = "[[ p.aks.user_vm_size ]]"
+user_min_count = [[ p.aks.user_min_count ]]
+user_max_count = [[ p.aks.user_max_count ]]
+
+# From bootstrap: terraform -chdir=../bootstrap output aks_admin_group_object_ids
+aks_admin_group_object_ids = ["00000000-0000-0000-0000-000000000000"]
+
+# Your public IP as /32 locks the Kubernetes API. [] = public API (lab only).
+api_server_authorized_ip_ranges = []
